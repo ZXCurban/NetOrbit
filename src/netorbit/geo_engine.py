@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Iterable
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import urlopen
 
 from .models import GeoPoint, GeoResult
@@ -36,6 +38,17 @@ class GeoEngine:
     timeout: float = 2.5
     max_cache_size: int = 2048
     cache: OrderedDict[str, GeoResult | None] = field(default_factory=OrderedDict)
+    provider: str = "ip-api"
+    api_key: str | None = None
+
+    def __post_init__(self) -> None:
+        self.provider = self.provider.lower()
+        if self.provider not in ("ip-api", "ip2location"):
+            raise ValueError(
+                f"Unsupported provider: {self.provider!r}. Use 'ip-api' or 'ip2location'."
+            )
+        if self.api_key is None:
+            self.api_key = os.environ.get("IP2LOCATION_API_KEY") or None
 
     def lookup(self, ip: str) -> GeoResult | None:
         if not is_public_ipv4(ip):
@@ -51,6 +64,8 @@ class GeoEngine:
         return result
 
     def lookup_self(self) -> GeoResult | None:
+        if self.provider == "ip2location":
+            return self._parse_ip2location_payload(self._get_json(self._ip2location_url()))
         payload = self._get_json(self.self_endpoint)
         return self._parse_payload(payload)
 
@@ -59,7 +74,21 @@ class GeoEngine:
             self._cache_set(result.ip, result)
 
     def _lookup_remote(self, ip: str) -> GeoResult | None:
+        if self.provider == "ip2location":
+            payload = self._get_json(self._ip2location_url(ip))
+            return self._parse_ip2location_payload(payload, fallback_ip=ip)
         return self._parse_payload(self._get_json(self.endpoint.format(ip=ip)), fallback_ip=ip)
+
+    def _ip2location_url(self, ip: str | None = None) -> str:
+        url = "https://api.ip2location.io/"
+        params = []
+        if ip:
+            params.append(f"ip={quote(ip)}")
+        if self.api_key:
+            params.append(f"key={quote(self.api_key)}")
+        if params:
+            url += "?" + "&".join(params)
+        return url
 
     def _get_json(self, url: str) -> dict[str, object]:
         try:
@@ -88,6 +117,29 @@ class GeoEngine:
             point=GeoPoint(lat=float(lat), lon=float(lon)),
             country=str(payload.get("country") or "Unknown"),
             city=str(payload.get("city") or ""),
+        )
+
+    def _parse_ip2location_payload(
+        self, payload: dict[str, object], fallback_ip: str = ""
+    ) -> GeoResult | None:
+        if not payload or "error" in payload:
+            return None
+
+        lat = payload.get("latitude")
+        lon = payload.get("longitude")
+        if lat is None or lon is None:
+            return None
+
+        try:
+            point = GeoPoint(lat=float(lat), lon=float(lon))
+        except (TypeError, ValueError):
+            return None
+
+        return GeoResult(
+            ip=str(payload.get("ip") or fallback_ip),
+            point=point,
+            country=str(payload.get("country_name") or "Unknown"),
+            city=str(payload.get("city_name") or ""),
         )
 
 
