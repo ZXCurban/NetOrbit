@@ -77,6 +77,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use the violet terminal theme.",
     )
     parser.add_argument(
+        "--geo-provider",
+        choices=("ip-api", "ip2location"),
+        default="ip-api",
+        help="Geolocation provider: ip-api (default) or ip2location.",
+    )
+    parser.add_argument(
+        "--ip2location-key",
+        default=None,
+        help="IP2Location.io API key (optional, falls back to IP2LOCATION_API_KEY).",
+    )
+    parser.add_argument(
         "--list-interfaces",
         action="store_true",
         help="Print detected IPv4 interfaces and exit.",
@@ -105,7 +116,7 @@ def main() -> None:
 
     queue: Queue[NetOrbitEvent] = Queue(maxsize=UI_QUEUE_SIZE)
     theme = Theme.from_name(args.theme)
-    geo = GeoEngine()
+    geo = GeoEngine(provider=args.geo_provider, api_key=args.ip2location_key)
     home = resolve_home_point(args, geo)
     source = DemoPacketSource() if args.demo else PacketSniffer(interfaces)
 
